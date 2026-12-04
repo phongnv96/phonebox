@@ -500,6 +500,31 @@ app.MapGet("/api/feeds", (FeedMonitor feeds) =>
     var s = feeds.Snapshot();
     return Results.Json(new { s.Items, s.Updated, s.Errors, canOpen = feeds.OpenAllowed() });
 });
+// Wallpapers from the user's own files (the "wallpapers" folder beside config.json): the names, then one file by name.
+app.MapGet("/api/wallpapers", () => Results.Json(new { names = WallpaperFiles.List(), folder = WallpaperFiles.Folder }));
+app.MapGet("/api/wallpapers/{name}", (string name, HttpResponse res) =>
+{
+    if (WallpaperFiles.Find(name) is not { } file) return Results.NotFound();
+    res.Headers.CacheControl = "private, max-age=3600";
+    res.Headers["X-Content-Type-Options"] = "nosniff";
+    return Results.File(file.FullName, WallpaperFiles.TypeOf(name), enableRangeProcessing: true);
+});
+// Adds a picture or clip to the wallpapers folder from the settings page. Under /api/settings so it stays local-only:
+// over Wi-Fi the phone only ever reads wallpapers (GET /api/wallpapers), never writes one.
+app.MapPost("/api/settings/wallpaper", async (string name, HttpRequest req, CancellationToken ct) =>
+{
+    // Kestrel's own limit is about 30 MB; a wallpaper may be up to WallpaperFiles.MaxBytes (checked again while saving)
+    if (req.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = WallpaperFiles.MaxBytes;
+    if (!WallpaperFiles.IsName(name)) return Results.BadRequest(new { error = "Use a png, jpg, webp, gif, mp4 or webm file with a plain name" });
+    if (req.ContentLength is not > 0 or > WallpaperFiles.MaxBytes) return Results.Json(new { error = "The file must be 200 MB or smaller" }, statusCode: StatusCodes.Status413PayloadTooLarge);
+    try
+    {
+        return await WallpaperFiles.SaveAsync(name, req.Body, ct) is { } saved
+            ? Results.Json(new { name = saved })
+            : Results.Json(new { error = "The file must be 200 MB or smaller" }, statusCode: StatusCodes.Status413PayloadTooLarge);
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Results.Json(new { error = "The file could not be saved" }, statusCode: StatusCodes.Status500InternalServerError); }
+});
 // Photo frame: ids of the photos in the chosen folder, then one (scaled-down) photo at a time by id.
 app.MapGet("/api/photos", (PhotoFrame photos) =>
 {

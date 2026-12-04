@@ -1263,7 +1263,7 @@ export function buildLayout() {
       mounted.push({ pi, def: inst.needs ? { ...def, needs: inst.needs, always: inst.always ?? def.always } : def, inst, ctx, dirty: true });
     }
     const sec = h('section', 'page', grid);
-    PhoneBoxAppearance.page(sec, grid, pageAppearance);
+    PhoneBoxAppearance.page(sec, grid, pageAppearance, loadWallpaper);
     sec.dataset.id = p.id;
     pager.appendChild(sec);
   });
@@ -1472,6 +1472,7 @@ let navCount = null;          // { req, until, total }
 let navTimer = 0;
 let lastAutoSwitch = 0;
 let lastNav = 0;              // last automatic switch (for the idle timer)
+let pageSince = Date.now();   // when the current page came into view (for the auto-slide)
 const dsp = () => cfg.display || {};
 const pageLabel = (i) => { const p = pages[i]; return p ? `${p.icon || ''} ${p.title}`.trim() : ''; };
 
@@ -1514,6 +1515,18 @@ function idleDue() {
   const held = ruleHold && curPage === ruleHold.page && (!maxHold || Date.now() - ruleHold.at < maxHold);
   return !held && Date.now() - Math.max(lastTouch, lastNav) > idle * 1000
     && (curPage !== homeIndex() || !!sheet || !$('overview').hidden);
+}
+
+/** Auto-slide: goes round the pages by itself after `slideSec` seconds on each (a page can set its own; 0 = stay on it).
+ *  Never while paused, in a sheet or the overview, on a page a rule is holding, or within the touch grace of a touch. */
+function autoSlide() {
+  const sec = pages[curPage]?.slideSec ?? dsp().slideSec ?? 0;
+  if (!(sec > 0) || pages.length < 2 || pagePaused || sheet || !$('overview').hidden || !$('approval').hidden) return;
+  if (ruleHold && curPage === ruleHold.page) return;
+  const now = Date.now();
+  if (now - pageSince < sec * 1000 || now - lastUserTouch < (dsp().touchGraceSec ?? 20) * 1000) return;
+  pageSince = lastNav = lastAutoSwitch = now; // set at once: the scroll takes a moment to report the new page
+  softGo((curPage + 1) % pages.length);
 }
 
 function softGo(i) {
@@ -1685,6 +1698,7 @@ export function onScroll() {
   if (p === curPage) return;
   const prev = curPage;
   curPage = p;
+  pageSince = Date.now();
   if (prev >= 0 && pagePaused) setPagePaused(false, { feedback: false, resume: false });
   updateDots();
   flashTitle();
@@ -2234,13 +2248,42 @@ function beat() {
   for (const n of [2, 3, 4]) cl.toggle('beat-' + n, Math.floor(beatN / n) % 2 === 1);
 }
 
+// Moving wallpapers turn a little on each 250 ms tick (see PhoneBoxAppearance.drift), on the pages beside the current
+// one too, so a swipe never reveals a page whose wallpaper is still where it was minutes ago.
+// The user's own wallpaper files, fetched once per name (a replaced file shows after the panel reloads).
+const wallpaperBlobs = new Map();
+function loadWallpaper(name) {
+  if (!wallpaperBlobs.has(name)) {
+    wallpaperBlobs.set(name, fetch(`${API}/wallpapers/${encodeURIComponent(name)}`, { headers: PANEL_HEADERS })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('wallpaper ' + r.status))))
+      .then((blob) => URL.createObjectURL(blob))
+      .catch((e) => { wallpaperBlobs.delete(name); throw e; }));
+  }
+  return wallpaperBlobs.get(name);
+}
+const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** Plays the wallpaper clip of the page in view and pauses all the others (and every clip while the panel is dimmed or idle). */
+function playWallpaperVideos(on) {
+  const play = on && !stillMotion.matches;
+  [...pager.children].forEach((section, i) => {
+    const video = section.querySelector(':scope > .wp video');
+    if (!video) return;
+    if (play && i === curPage) { if (video.paused) video.play().catch(() => {}); }
+    else if (!video.paused) video.pause();
+  });
+}
+function driftWallpapers() {
+  if (stillMotion.matches) return;
+  for (const i of activeSet()) PhoneBoxAppearance.drift(pager.children[i]);
+}
+
 // ---------------------------------------------------------------- start
 buildLayout();
 applyDisplay();
 tick();
 loadWeather();
 setInterval(loadWeather, 15 * 60_000);
-setInterval(() => { if (!nightOn && !idle()) { emit('fast'); beat(); } }, 250);
+setInterval(() => { playWallpaperVideos(!nightOn && !idle()); if (!nightOn && !idle()) { emit('fast'); beat(); driftWallpapers(); autoSlide(); } }, 250);
 setInterval(() => { if (online && !idle() && anyNeeds('quotas')) loadQuotas(); }, 30_000);
 setInterval(() => { if (online && !idle() && anyNeeds('calendar')) loadCalendar(); }, 120_000);
 setInterval(() => { if (online && !idle() && anyNeeds('work') && !streaming()) loadWork(); }, 3000);

@@ -252,3 +252,125 @@ test('compact 4-limit quota percentage text scales with widget fontScale',async(
   expect(scaledPct).toBeCloseTo(33, 0);
 });
 
+
+test('a global wallpaper sits behind every page, darkens cards, and a page can turn it off',async({page})=>{
+  await show(page,{display:{idleReturnSec:0,appearance:{wallpaper:'nord'}},pages:[
+    {id:'a',title:'A',widgets:[{id:'n',type:'note',x:0,y:0,w:6,h:6,appearance:{wallpaper:'aurora'},options:{}},
+      {id:'mix',type:'audio-mixer',x:6,y:0,w:6,h:6,options:{}}]},
+    {id:'b',title:'B',appearance:{wallpaper:'none'},widgets:[{id:'m',type:'note',x:0,y:0,w:6,h:6,options:{}}]}]});
+  const first=page.locator('.page').nth(0);
+  await expect(first.locator('> .wp')).toHaveCount(1);
+  expect(await css(first.locator('> .wp'),'backgroundImage')).toContain('radial-gradient');
+  expect(await css(first.locator('> .wp'),'zIndex')).toBe('-1');
+  expect(await css(first.locator('.w-audio-mixer'),'backgroundColor')).toBe('rgba(4, 6, 10, 0.5)');
+  await expect(first.locator('.w-note .wp')).toHaveCount(0); // widgets cannot have a wallpaper
+  await expect(page.locator('.page').nth(1).locator('.wp')).toHaveCount(0);
+});
+
+test('a moving wallpaper steps from the panel tick and runs no animation',async({page})=>{
+  await page.clock.install({time:new Date('2026-01-01T12:00:00Z')});
+  await show(page,{display:{idleReturnSec:0,appearance:{wallpaper:'aurora'}}});
+  await page.clock.pauseAt(new Date('2026-01-01T12:01:00Z'));
+  const layer=page.locator('.page > .wp.moving');
+  await expect(layer).toHaveCount(1);
+  const turn=()=>layer.evaluate(el=>el.style.transform);
+  await page.clock.runFor(250);const a=await turn();
+  await page.clock.runFor(30_000);const b=await turn();
+  expect(a).toMatch(/^rotate\(/);expect(b).not.toBe(a);
+  expect(await page.evaluate(()=>document.getAnimations().filter(x=>x.effect?.target?.classList?.contains('wp')).length)).toBe(0);
+  // the square covers the page at any angle
+  const fits=await layer.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=Math.hypot(innerWidth,innerHeight);});
+  expect(fits).toBe(true);
+});
+
+test('desktop wallpaper picker previews and saves a page wallpaper',async({page})=>{
+  await show(page);
+  await page.setViewportSize({width:1280,height:1000});
+  await page.goto('/settings/#general');
+  const editor=page.locator('#appearanceSettings');
+  await editor.getByRole('combobox',{name:'Wallpaper',exact:true}).selectOption('mocha');
+  await editor.getByRole('button',{name:'Show live appearance preview',exact:true}).click();
+  const frame=page.frameLocator('iframe[title="Live appearance preview"]');
+  await expect(frame.locator('.page > .wp')).toHaveCount(1);
+  await page.locator('#save').click();await expect(page.locator('#save')).toBeDisabled();
+  await page.goto('/settings/#pages');
+  const pageEditor=page.locator('details[aria-label="Page appearance"]');
+  await pageEditor.locator('summary').click();
+  const picker=pageEditor.getByRole('combobox',{name:'Wallpaper',exact:true});
+  await expect(picker.locator('option').first()).toHaveText(/Catppuccin/);
+  await picker.selectOption('none');
+  await page.locator('.wb').first().click();
+  await page.locator('details[aria-label="Widget appearance"] summary').click();
+  await expect(page.locator('details[aria-label="Widget appearance"]').getByRole('combobox',{name:'Wallpaper'})).toHaveCount(0);
+  await page.locator('#save').click();await expect(page.locator('#save')).toBeDisabled();
+  const saved=await page.evaluate(async()=>(await(await fetch('/api/settings')).json()));
+  expect(saved.display.appearance.wallpaper).toBe('mocha');
+  expect(saved.pages[0].appearance.wallpaper).toBe('none');
+});
+
+test('a sliding wallpaper moves one tile at a time from the tick, never past the end of its layer',async({page})=>{
+  await page.clock.install({time:new Date('2026-01-01T12:00:00Z')});
+  await show(page,{display:{idleReturnSec:0,appearance:{wallpaper:'nightdrive'}}});
+  await page.clock.pauseAt(new Date('2026-01-01T12:01:00Z'));
+  const layer=page.locator('.page > .wp.pan');
+  await expect(layer).toHaveCount(1);
+  const shift=async()=>parseFloat((await layer.evaluate(el=>el.style.transform)).match(/-([\d.]+)%/)[1]);
+  await page.clock.runFor(250);const a=await shift();
+  await page.clock.runFor(10_000);const b=await shift();
+  expect(a).toBeLessThan(50);expect(b).toBeLessThan(50);expect(b).not.toBe(a);
+  const wide=await layer.evaluate(el=>el.getBoundingClientRect().width/el.parentElement.getBoundingClientRect().width);
+  expect(wide).toBeCloseTo(2,1);
+});
+
+test('glass cards are a see-through film that lets the wallpaper show',async({page})=>{
+  await show(page,{display:{appearance:{style:'glass',wallpaper:'nightdrive'}}});
+  const card=page.locator('.page .w').first();
+  await expect(card).toHaveAttribute('data-widget-surface','glass');
+  const bg=await card.evaluate(el=>getComputedStyle(el).backgroundImage);
+  expect(bg).toMatch(/rgba\(255, 255, 255, 0\.\d+\)/);
+});
+
+test('a wallpaper from the user\'s own file shows as a picture or a looping clip, and a bad name shows nothing',async({page})=>{
+  await show(page,{display:{idleReturnSec:0,appearance:{wallpaper:'file:2b.png'}}});
+  const layer=page.locator('.page > .wp.file');
+  await expect(layer).toHaveCount(1);
+  await expect(layer.locator('img')).toHaveAttribute('src',/^blob:/);
+  await show(page,{display:{idleReturnSec:0,appearance:{wallpaper:'file:clip.mp4'}}});
+  await expect(page.locator('.page > .wp.file video')).toHaveCount(1);
+  await expect(page.locator('.page > .wp.file video')).toHaveJSProperty('muted',true);
+  await expect(page.locator('.page > .wp.file video')).toHaveJSProperty('autoplay',false); // the panel's tick plays only the page in view
+  await show(page,{display:{idleReturnSec:0,appearance:{wallpaper:'file:../x.png'}}});
+  await expect(page.locator('.page > .wp')).toHaveCount(0);
+});
+
+test('a clip added in settings can be framed by dragging and zooming, and the panel shows that crop',async({page})=>{
+  await show(page);
+  await page.setViewportSize({width:1280,height:1000});
+  await page.goto('/settings/#general');
+  const editor=page.locator('#appearanceSettings');
+  await editor.locator('input[type=file]').setInputFiles({name:'2b.png',mimeType:'image/png',buffer:Buffer.from('x')});
+  const frame=editor.locator('div[title="Drag to choose the part to show"]');
+  await expect(frame).toBeVisible();
+  const box=await frame.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();await page.mouse.move(box.x+box.width/2,box.y+box.height/2-20,{steps:4});await page.mouse.up();
+  await editor.getByRole('slider',{name:'Zoom'}).fill('150');
+  await page.locator('#save').click();await expect(page.locator('#save')).toBeDisabled();
+  const saved=(await page.evaluate(async()=>(await(await fetch('/api/settings')).json()))).display.appearance;
+  expect(saved.wallpaper).toBe('file:2b.png');
+  expect(saved.wallpaperY).toBeGreaterThan(50);
+  expect(saved.wallpaperZoom).toBe(150);
+  await page.goto('/panel/');
+  const media=page.locator('.page > .wp.file img');
+  await expect(media).toHaveCount(1);
+  expect(await media.evaluate(el=>[el.style.objectPosition,el.style.transform])).toEqual([`50% ${saved.wallpaperY}%`,'scale(1.5)']);
+});
+
+test('glass reaches the cards inside the AI quotas widget, not a second film around them',async({page})=>{
+  await show(page,{display:{idleReturnSec:0,appearance:{style:'glass'}},pages:[{id:'q',title:'Q',widgets:[{id:'n',type:'note',x:0,y:0,w:12,h:1,options:{text:'x'}},{id:'q',type:'quotas',x:0,y:1,w:12,h:5,options:{}}]}]});
+  const card=page.locator('.w-quotas .q-card').first();
+  await expect(card).toBeVisible();
+  expect(await css(card,'backgroundImage')).toMatch(/rgba\(255, 255, 255, 0\.\d+\)/);
+  expect(await css(card,'borderTopColor')).toMatch(/rgba\(255, 255, 255, 0\.2/);
+  expect(await css(page.locator('.w-quotas'),'backgroundImage')).toBe('none');
+});

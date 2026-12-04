@@ -238,6 +238,12 @@ countdown, how long to wait after a touch, the minimum time between switches, th
 keep its page (30 minutes by default, so a rule that never ends can't hold the panel for good; 0 keeps it for as long
 as the rule lasts). The phone's overview (and the Rules widget) pauses all rules for an hour.
 
+**Auto-slide** is in the same place: "Slide to the next page every" (seconds, 0 = off) makes the panel go round the enabled
+pages by itself, wrapping from the last to the first. It waits the touch grace after you touch the panel and never
+slides while a page is paused, a sheet or the overview is open, or a rule is holding the page. In the page editor,
+**Slide after** gives one page its own time, or "stay on this page" to stop the slide there. Each change of page makes
+a car-screen cast spend more bits for a moment, so use 15 s or more there.
+
 With **only while it lasts**, the effect ends with the condition: the phone goes back to the page it was on (unless
 you moved on yourself) and stays on the rule's page instead of returning home when idle; a pushed value is removed
 again. The editor starts from examples (Claude needs me → AI page, music → Music page, on air during calls, CPU busy,

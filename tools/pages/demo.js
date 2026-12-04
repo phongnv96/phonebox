@@ -469,6 +469,7 @@
     return { ok: true };
   }
 
+  const demoWallpapers = []; // names "added" in this demo session
   async function handle(method, path, q, body, headers) {
     if (path === '/api/controls/obs') return json(deckObsState());
     if (path.startsWith('/api/controls/obs/') && method === 'POST') {
@@ -596,6 +597,15 @@
       { name: 'MX Keys', level: 18, kind: 'keyboard', charging: null },
       { name: 'Xbox Wireless Controller', level: 40, kind: 'controller', charging: null },
     ] });
+    // wallpapers from the user's own files: the demo has none to list, but draws a picture for any name asked for
+    if (path === '/api/wallpapers') return json({ names: demoWallpapers, folder: '%APPDATA%/PhoneBox/wallpapers' });
+    if (path === '/api/settings/wallpaper' && method === 'POST') {
+      const name = q.get('name') || '';
+      if (!/^[^\/:*?"<>|]{1,80}\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(name)) return json({ error: 'Use a png, jpg, webp, gif, mp4 or webm file with a plain name' }, 400);
+      demoWallpapers.push(name);
+      return json({ name });
+    }
+    if (path.startsWith('/api/wallpapers/')) return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><rect width="16" height="10" fill="#1d3557"/></svg>', { status: 200, headers: { 'Content-Type': 'image/svg+xml' } });
     // photo frame: like the agent, ids from an enabled page's widget, then one image by id (generated pictures here)
     if (path === '/api/photos') { const c = await config(); return json(shownWidgets(c).some((w) => w.type === 'photos') ? { ids: DEMO_PHOTOS.map((p) => p[0]), error: null, scanning: false } : { ids: [], error: 'Add a Photo frame widget to a page to show photos', scanning: false }); }
     if (path.startsWith('/api/photos/')) {
@@ -783,6 +793,7 @@
     if (img.tagName !== 'IMG') return;
     const src = img.getAttribute('src') || '';
     if (/\/api\/(art|controls\/radio-logo)|^https:\/\/i\.scdn\.co\/image\/demo\d+$/.test(src)) img.src = ART;
+    else if (/\/api\/wallpapers\//.test(src)) img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 16 9"><rect width="16" height="9" fill="#1d3557"/></svg>');
     else if (/\/api\/apps\/icon/.test(src)) img.src = appIcon(new URL(src, location.href).searchParams.get('id'));
   };
   new MutationObserver((list) => {

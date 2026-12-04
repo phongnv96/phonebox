@@ -65,7 +65,7 @@ public sealed class AgentConfig
         display = Display,
         pages = PagesFor(deviceId).Select(p => new
         {
-            p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.Appearance,
+            p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.SlideSec, p.Appearance,
             widgets = (p.Widgets ?? []).Select(w => new
             {
                 w.Id, w.Type, w.X, w.Y, w.W, w.H, w.Appearance,
@@ -144,6 +144,8 @@ public sealed class DisplayConfig
     public string Hour12 { get; set; } = "false";
     /// <summary>Return to the first page after this many idle seconds; 0 = never.</summary>
     public int IdleReturnSec { get; set; } = 90;
+    /// <summary>Go to the next page by itself after this many seconds on each; 0 = off.</summary>
+    public int SlideSec { get; set; }
     /// <summary>Vibrate when a session finishes or needs input.</summary>
     public bool Vibrate { get; set; } = true;
     /// <summary>The phone's volume keys switch pages.</summary>
@@ -239,6 +241,8 @@ public sealed class PageConfig
     public bool Enabled { get; set; } = true;
     /// <summary>Return home after this many idle seconds on this page; null = the display setting, 0 = stay.</summary>
     public int? IdleSec { get; set; }
+    /// <summary>Auto-slide: seconds on this page before the next; null = the display setting, 0 = stay on this page.</summary>
+    public int? SlideSec { get; set; }
     /// <summary>Widgets on a 12 x 6 grid.</summary>
     public List<WidgetConfig>? Widgets { get; set; }
 
@@ -537,6 +541,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.Appearance?.Normalize();
         c.Display.Hour12 = Hour12JsonConverter.Normalize(c.Display.Hour12);
         c.Display.IdleReturnSec = Math.Clamp(c.Display.IdleReturnSec, 0, 3600);
+        c.Display.SlideSec = Math.Clamp(c.Display.SlideSec, 0, 3600);
         c.Display.IdleDimMin = Math.Clamp(c.Display.IdleDimMin, 0, 1440);
         // a language the panel does not have falls back to following the phone / browser
         var lang = (c.Display.Language ?? "").Trim().ToLowerInvariant();
@@ -722,6 +727,7 @@ public sealed partial class ConfigStore(string path)
             p.Icon = IconText.Repair(p.Icon);
             p.Title = p.Title.Trim();
             if (p.IdleSec is { } idleSec) p.IdleSec = Math.Clamp(idleSec, 0, 86400);
+            if (p.SlideSec is { } slideSec) p.SlideSec = Math.Clamp(slideSec, 0, 3600);
             var originalId = p.Id;
             p.Id = reservedPages.TryGetValue(p, out var reservedPage)
                 ? reservedPage : UniqueLayoutId(LayoutId(tpl?.Id ?? p.Title, "page"), pageIds);

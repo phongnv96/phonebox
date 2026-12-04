@@ -683,6 +683,8 @@ nav a.on::before { color: var(--accent); }
             <span class="hint" data-i18n="s.pageSwitch.homePageHint">Where the idle return and the Back key go.</span></div>
           <div class="field"><label data-i18n="s.pageSwitch.backHome">Back home after (seconds without a touch, 0 = never)</label><input type="number" min="0" max="3600" data-bind="display.idleReturnSec" data-type="int">
             <span class="hint" data-i18n="s.pageSwitch.backHomePerPage">Each page can override this (page editor › Back home after).</span></div>
+          <div class="field"><label data-i18n="s.pageSwitch.slide">Slide to the next page every (seconds, 0 = off)</label><input type="number" min="0" max="3600" data-bind="display.slideSec" data-type="int">
+            <span class="hint" data-i18n="s.pageSwitch.slideHint">Goes round the pages by itself and waits after you touch the panel (see "Don't interrupt for"). Each page can set its own time (page editor › Slide after).</span></div>
           <div class="field"><label data-i18n="s.pageSwitch.countdown">Countdown before switching (seconds, 0 = at once)</label><input type="number" min="0" max="30" data-bind="display.switchCountdownSec" data-type="int"></div>
           <div class="field"><label data-i18n="s.pageSwitch.grace">Don't interrupt for (seconds after I touch the panel)</label><input type="number" min="0" max="600" data-bind="display.touchGraceSec" data-type="int"></div>
           <div class="field"><label data-i18n="s.pageSwitch.minDwell">At least (seconds between two automatic switches)</label><input type="number" min="0" max="600" data-bind="display.minDwellSec" data-type="int"></div>
@@ -1288,6 +1290,10 @@ function renderPageEditor() {
           h('select', { onchange: (e) => { p.idleSec = e.target.value === '' ? null : +e.target.value; changed(); } },
             ...[['', `default (${fmtIdle(cfg.display.idleReturnSec ?? 90)})`], ['0', 'never'], ['30', '30 s'], ['60', '1 min'], ['120', '2 min'], ['300', '5 min'], ['900', '15 min'], ['3600', '1 hour']]
               .map(([v, l]) => h('option', { value: v, selected: String(p.idleSec ?? '') === v }, l)))),
+        h('label', { class: 'hint', title: t('s.pageSwitch.slideHint') }, t('s.js.slideAfter'),
+          h('select', { onchange: (e) => { p.slideSec = e.target.value === '' ? null : +e.target.value; changed(); } },
+            ...[['', `default (${cfg.display.slideSec ? cfg.display.slideSec + ' s' : t('s.js.slideOff')})`], ['0', t('s.js.slideStay')], ['5', '5 s'], ['10', '10 s'], ['15', '15 s'], ['30', '30 s'], ['60', '1 min'], ['120', '2 min']]
+              .map(([v, l]) => h('option', { value: v, selected: String(p.slideSec ?? '') === v }, l)))),
         h('button', { class: 'btn sm danger', disabled: cfg.pages.length === 1, onclick: () => {
           if (!confirm(t('s.js.deletePageConfirm', { title: p.title }))) return;
           cfg.pages.splice(selPage, 1); selWidget = -1; renderPages(); changed();
@@ -2910,6 +2916,85 @@ function renderControlSettings() {
 
 let appearancePreviewFrame = null, appearancePreviewReady = false, appearancePreviewObserver = null;
 
+let myWallpapers = null, myWallpaperFolder = '';
+// Add a picture or clip (button or drop), and when one is chosen, a frame in the shape of the car screen to drag the
+// part you want to see; the slider zooms in around it. The panel shows the same crop (PhoneBoxAppearance.fit).
+function wallpaperPicker(owner, set, render, reloadList) {
+  const chosen = owner.appearance?.wallpaper;
+  const notice = h('div', { class: 'hint' });
+  const add = async (file) => {
+    if (!file) return;
+    notice.textContent = '';
+    if (file.size > 200 * 1024 * 1024) { notice.textContent = tl('Could not add the file') + ': ' + tl('it is over 200 MB; shorten or compress it first'); return; }
+    try {
+      const res = await fetch('/api/settings/wallpaper?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || String(res.status));
+      set('wallpaper', 'file:' + body.name); set('wallpaperX', 50); set('wallpaperY', 50); set('wallpaperZoom', null);
+      reloadList();
+    } catch (e) { notice.textContent = tl('Could not add the file') + ': ' + e.message; }
+  };
+  const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,image/*,video/mp4,video/webm', style: { display: 'none' },
+    onchange: e => { const f = e.target.files[0]; e.target.value = ''; add(f); } });
+  const drop = h('div', { class: 'hint', tabindex: '0', role: 'button', style: { border: '1px dashed var(--line, #444)', borderRadius: '8px', padding: '10px', textAlign: 'center', cursor: 'pointer' },
+    onclick: () => input.click(),
+    onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
+    ondragover: e => { e.preventDefault(); drop.style.borderStyle = 'solid'; },
+    ondragleave: () => { drop.style.borderStyle = 'dashed'; },
+    ondrop: e => { e.preventDefault(); drop.style.borderStyle = 'dashed'; add(e.dataTransfer.files[0]); } },
+    tl('Drop a picture or clip here, or click to choose one'));
+  const parts = [drop, input, notice];
+  if (chosen && chosen.startsWith('file:')) {
+    const name = chosen.slice(5), a = owner.appearance;
+    let x = a.wallpaperX ?? 50, y = a.wallpaperY ?? 50, zoom = a.wallpaperZoom ?? 100;
+    const video = /\.(mp4|webm)$/i.test(name);
+    const media = video ? h('video', { src: '/api/wallpapers/' + encodeURIComponent(name), muted: true, loop: true, autoplay: true, playsinline: true })
+      : h('img', { src: '/api/wallpapers/' + encodeURIComponent(name), alt: '', draggable: 'false' });
+    media.muted = true;
+    const paint = () => PhoneBoxAppearance.fit(media, { wallpaperX: x, wallpaperY: y, wallpaperZoom: zoom });
+    paint();
+    const frame = h('div', { style: { position: 'relative', overflow: 'hidden', aspectRatio: '8 / 3', maxWidth: '480px', borderRadius: '8px', border: '1px solid var(--line, #444)', cursor: 'grab', touchAction: 'none', background: '#000' },
+      title: tl('Drag to choose the part to show') }, media);
+    // a file that is already as wide as the screen has nothing hidden to drag into view
+    const stuck = h('div', { class: 'hint', style: { display: 'none', color: 'var(--warn, #d97706)' } },
+      tl('This file has no extra area to reveal. Pick a full-frame (for example 16:9) picture or clip to drag up and down.'));
+    const check = () => {
+      const fw = frame.clientWidth, fh = frame.clientHeight, nw = media.naturalWidth || media.videoWidth, nh = media.naturalHeight || media.videoHeight;
+      if (!nw || !nh) return;
+      const cover = Math.max(fw / nw, fh / nh);
+      stuck.style.display = nw * cover - fw > 1 || nh * cover - fh > 1 ? 'none' : '';
+    };
+    const heavy = h('div', { class: 'hint', style: { display: 'none', color: 'var(--warn, #d97706)' } });
+    const weigh = () => {
+      const w = media.videoWidth, hh = media.videoHeight;
+      heavy.style.display = video && (w > 1920 || hh > 1080) ? '' : 'none';
+      heavy.textContent = tl('This clip is much larger than a small screen needs. Big clips can make the car-screen cast stutter and use a lot of memory; make a 960x540 copy of it.') + ' (' + w + 'x' + hh + ')';
+    };
+    media.addEventListener('loadedmetadata', weigh);
+    media.addEventListener('load', check); media.addEventListener('loadedmetadata', check);
+    let drag = null;
+    frame.addEventListener('pointerdown', e => { drag = { px: e.clientX, py: e.clientY, x, y }; frame.setPointerCapture(e.pointerId); frame.style.cursor = 'grabbing'; });
+    frame.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const fw = frame.clientWidth, fh = frame.clientHeight;
+      const nw = media.naturalWidth || media.videoWidth || fw, nh = media.naturalHeight || media.videoHeight || fh;
+      const cover = Math.max(fw / nw, fh / nh);
+      const ow = nw * cover - fw, oh = nh * cover - fh; // how much of the picture sticks out of the frame
+      if (ow > 1) x = Math.max(0, Math.min(100, Math.round(drag.x - (e.clientX - drag.px) / ow * 100)));
+      if (oh > 1) y = Math.max(0, Math.min(100, Math.round(drag.y - (e.clientY - drag.py) / oh * 100)));
+      paint();
+    });
+    const release = () => { if (!drag) return; drag = null; frame.style.cursor = 'grab'; set('wallpaperX', x); set('wallpaperY', y); };
+    frame.addEventListener('pointerup', release); frame.addEventListener('pointercancel', release);
+    const slider = h('input', { type: 'range', min: '100', max: '300', step: '5', value: String(zoom), 'aria-label': tl('Zoom'),
+      oninput: e => { zoom = Number(e.target.value); paint(); },
+      onchange: () => set('wallpaperZoom', zoom === 100 ? null : zoom) });
+    const reset = h('button', { type: 'button', class: 'btn', onclick: () => { set('wallpaperX', null); set('wallpaperY', null); set('wallpaperZoom', null); render(); } }, tl('Reset framing'));
+    parts.push(frame, stuck, heavy, h('div', { class: 'hint' }, tl('Drag the picture to choose the part that shows on the screen.')),
+      h('div', { class: 'row' }, h('label', {}, tl('Zoom')), slider, reset));
+  }
+  return h('div', { class: 'field' }, ...parts);
+}
 function appearanceEditor(owner, parents, label, widget = false) {
   const root = h('details', { 'aria-label': label, class: 'appearance-editor', style: { marginTop: '12px' } });
   const effective = () => PhoneBoxAppearance.resolve(...parents(), owner.appearance);
@@ -2925,9 +3010,28 @@ function appearanceEditor(owner, parents, label, widget = false) {
     const style = h('select', { 'aria-label': t('s.ap.surface'), onchange: e => {
       if (e.target.value) owner.appearance = { style: e.target.value }; else delete owner.appearance;
       update(); render();
-    } }, ...[['', 'Inherit / current look'], ['default', 'Original appearance'], ['cards', 'Rounded cards'], ['flat', 'Flat surfaces'], ['borderless', 'Content only'], ['seamless', 'Seamless panel']]
+    } }, ...[['', 'Inherit / current look'], ['default', 'Original appearance'], ['cards', 'Rounded cards'], ['flat', 'Flat surfaces'], ['borderless', 'Content only'], ['glass', 'Glass cards'], ['seamless', 'Seamless panel']]
       .map(([value, text]) => h('option', { value, selected: (owner.appearance?.style || '') === value }, tl(text))));
     const fields = [h('div', { class: 'field' }, h('label', {}, t('s.ap.surface')), style)];
+    if (!widget) {
+      const paperLabels = { none: 'No wallpaper', moonlit: 'Moonlit', royal: 'Royal', frost: 'Frost', bliss: 'Purple bliss', witching: 'Witching hour',
+        nord: 'Nord', mocha: 'Catppuccin', dracula: 'Dracula', tokyo: 'Tokyo night', rosepine: 'Rosé Pine', blueprint: 'Blueprint',
+        aurora: 'Aurora (slow drift)', nebula: 'Nebula (slow drift)', ambient: 'Accent glow (slow drift)', sunrays: 'Sun rays (slow drift)', nightdrive: 'Night drive (slow drift)', neoncity: 'Neon city (slow drift)' };
+      const inherited = { ...(owner.appearance || {}) }; delete inherited.wallpaper;
+      const fallback = PhoneBoxAppearance.resolve(...parents(), inherited).wallpaper || 'none';
+      if (myWallpapers === null) {
+        myWallpapers = [];
+        fetch('/api/wallpapers').then(r => r.json()).then(d => { myWallpapers = d.names || []; myWallpaperFolder = d.folder || ''; render(); }).catch(() => {});
+      }
+      const mine = [...new Set([...myWallpapers.map(n => 'file:' + n), ...(owner.appearance?.wallpaper?.startsWith('file:') ? [owner.appearance.wallpaper] : [])])];
+      fields.push(h('div', { class: 'field' }, h('label', {}, tl('Wallpaper')),
+        h('select', { 'aria-label': tl('Wallpaper'), onchange: e => { set('wallpaper', e.target.value || null); render(); } },
+          h('option', { value: '', selected: owner.appearance?.wallpaper == null }, t('s.ap.inherit') + ' (' + (paperLabels[fallback] ? tl(paperLabels[fallback]) : fallback.slice(5)) + ')'),
+          ...Object.keys(PhoneBoxAppearance.wallpapers).map(value => h('option', { value, selected: owner.appearance?.wallpaper === value }, tl(paperLabels[value] || value))),
+          mine.length ? h('optgroup', { label: tl('My pictures and clips') }, ...mine.map(value => h('option', { value, selected: owner.appearance?.wallpaper === value }, value.slice(5)))) : null),
+        wallpaperPicker(owner, set, render, () => { myWallpapers = null; render(); }),
+        myWallpaperFolder ? h('div', { class: 'hint' }, tl('Put pictures or short clips (png, jpg, webp, gif, mp4, webm; up to 200 MB) in this folder:') + ' ' + myWallpaperFolder) : null));
+    }
     const fontLabels = { default: 'Original font', sans: 'Sans-serif', rounded: 'Rounded', condensed: 'Condensed', serif: 'Serif', mono: 'Monospace' };
     const inheritedFont = (() => {
       const inherited = { ...(owner.appearance || {}) }; delete inherited.font;
@@ -3184,7 +3288,7 @@ async function loadInfo() {
 function fillDefaults() {
   cfg.pages = fitPages(cfg.pages); cfg.shortcuts ??= []; cfg.rules ??= []; cfg.display ??= {}; cfg.night = { enabled: true, start: '00:30', end: '07:30', brightness: 0.02, ...cfg.night }; cfg.weather ??= {}; cfg.weather.unit ??= 'celsius'; cfg.photos ??= { folder: '', subfolders: true }; cfg.lan ??= { enabled: false, port: 8766 }; cfg.updates ??= { auto: true, repo: 'ersinkoc/phonebox' }; cfg.claude ??= { phoneApprovals: true, timeoutSec: 90, onlyWhenAway: false, shareSessionTitles: false, shareConversation: false };
   cfg.codexBar ??= { providers: ['claude', 'codex', 'antigravity'], rotate: true, pageSize: 2, rotateInterval: 8 };
-  for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 90, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true,
+  for (const [k, v] of Object.entries({ language: 'auto', hour12: false, idleReturnSec: 90, slideSec: 0, switchCountdownSec: 3, touchGraceSec: 20, minDwellSec: 15, holdMaxMin: 30, keepAwake: true,
     showSeconds: true, vibrate: true, volumeKeys: true, artTint: true, proximityWake: true, orientation: 'landscape', theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
   cfg.charge ??= { enabled: false, min: 50, max: 80, method: 'ha' };
 }

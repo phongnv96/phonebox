@@ -20,6 +20,21 @@
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
+/* Glass: a pale see-through film and a light edge, so the wallpaper shows through (no backdrop blur: it would redraw on every drift step). */
+.w[data-widget-surface="glass"] {
+  background: linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,.05)) !important;
+  border: 1px solid rgba(255,255,255,.24) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* AI quotas draws its own cards inside a bare widget, so the glass goes on those cards (keeping each provider's tint). */
+.w-quotas[data-widget-surface="glass"] { background: none !important; border: 0 !important; box-shadow: none !important; }
+.w[data-widget-surface="glass"] .q-card {
+  background: radial-gradient(90% 70% at 50% 0%, color-mix(in srgb, var(--q) 16%, transparent), transparent 70%), linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,.05));
+  border: 1px solid rgba(255,255,255,.24);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+}
 .w[data-widget-surface="borderless"] { background: transparent !important; background-image: none !important; }
 /* Keep control surfaces consistent without changing signal meters or round dials. */
 .w.has-widget-radius :is(.deck-channel,.deck-button,.deck-hold,.radio-card,.chip-btn,.sc) {
@@ -29,3 +44,11 @@
   background-image: none;
   box-shadow: none;
 }
+/* Page wallpaper: a layer behind the grid. Cards get a darker glass so text stays readable on any wallpaper. */
+.page.has-wp { position: relative; overflow: hidden; isolation: isolate; --card: rgba(4, 6, 10, .5); --card-hi: rgba(12, 15, 21, .6); }
+.wp { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: -1; pointer-events: none; }
+/* a square larger than the page's diagonal, so it covers the page at every angle, landscape 8:3 to portrait phones */
+.wp.moving { top: 50%; left: 50%; right: auto; bottom: auto; width: 120vmax; height: 120vmax; margin: -60vmax 0 0 -60vmax; will-change: transform; }
+.wp.file { overflow: hidden; }
+.wp.file::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, .3); }
+.wp.pan { right: auto; width: 200%; will-change: transform; }

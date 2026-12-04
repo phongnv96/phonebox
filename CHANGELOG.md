@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+**Pages**
+- Auto-slide: Settings › General › Page switching › "Slide to the next page every" makes the panel go round the pages by
+  itself (0 = off). It waits after you touch the panel, never while a page is paused, in a sheet or held by a rule, and
+  each page can set its own time or stay put (page editor › Slide after).
+
+**Appearance**
+- Wallpapers: pick a page background under Settings › General › Appearance, or per page in Page appearance. Eleven dark
+  gradients (from uiGradients and the Nord, Catppuccin, Dracula, Tokyo Night and Rosé Pine palettes, plus a blueprint
+  grid) and three that drift slowly (Aurora, Nebula and Accent glow). Cards turn darker on a wallpaper so text stays
+  readable; the moving ones step a few times a second from the panel's tick rather than with a CSS animation. See
+  [docs/APPEARANCE.md](docs/APPEARANCE.md).
+- More live wallpapers (Sun rays, Night drive, Neon city), a Glass cards surface style, and your own pictures or short
+  clips as a wallpaper: drop a png, jpg, webp, gif, mp4 or webm (up to 200 MB) into the `wallpapers` folder beside
+  `config.json` and pick it under Wallpaper, or drop it on the box in Appearance; drag the preview frame and zoom to choose
+  the part of the picture that shows on the screen. The files stay on your computer and go only to your own phone or panel.
+
 **Languages**
 - Greek (Ελληνικά): the panel, the settings page, the widget and template catalog, the Android pairing dialogs and a
   Greek README. Pick it under Settings › General › Language, or let the phone's language choose it (#262,
